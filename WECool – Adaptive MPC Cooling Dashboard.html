@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>WECool – Adaptive MPC Cooling Dashboard</title>
+<meta name="claude:search" content="Interactive dashboard simulating adaptive model predictive control for data centre cooling. Compares an MPC controller with a PI baseline on energy, water and carbon, with online model adaptation and disturbance buttons. Similar to a building energy management or SCADA monitoring panel.">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+:root{--bg:#f4f6f8;--card:#fff;--tx:#14202b;--mut:#5b6b7a;--bd:#dfe4ea;--ac:#0b7285;--good:#2b8a3e;--bad:#e03131;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f161d;--card:#18222c;--tx:#e6edf3;--mut:#93a4b5;--bd:#2a3744;--ac:#3bc9db;--good:#69db7c;--bad:#ff8787;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f161d;--card:#18222c;--tx:#e6edf3;--mut:#93a4b5;--bd:#2a3744;--ac:#3bc9db;--good:#69db7c;--bad:#ff8787;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid var(--bd);background:var(--card)}
+h1{font-size:18px;margin:0}h1 small{display:block;font-weight:400;color:var(--mut);font-size:12px}
+.pill{padding:3px 10px;border-radius:99px;border:1px solid var(--bd);font-size:12px;color:var(--mut)}
+.tabs button{margin-right:6px}
+button{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:6px 12px;cursor:pointer}
+button:hover{border-color:var(--ac)}button.on{background:var(--ac);color:#fff;border-color:var(--ac)}
+main{display:grid;grid-template-columns:280px 1fr;gap:14px;padding:14px 18px;max-width:1300px;margin:auto}
+@media(max-width:860px){main{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px}
+.card h2{font-size:13px;margin:0 0 10px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
+label{display:block;margin:10px 0 2px;font-size:13px}label b{float:right;font-weight:600}
+input[type=range]{width:100%;accent-color:var(--ac)}
+input[type=text],select{width:100%;font:inherit;padding:5px 8px;border-radius:8px;border:1px solid var(--bd);background:var(--bg);color:var(--tx)}
+.row{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:14px}
+.kpi{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:10px 12px}
+.kpi span{display:block;color:var(--mut);font-size:12px}.kpi b{font-size:22px}.kpi i{font-style:normal;font-size:12px;color:var(--mut)}
+.good{color:var(--good)}.bad{color:var(--bad)}
+.charts{display:grid;gap:14px}.ch{height:230px;position:relative}
+pre{overflow-x:auto;background:var(--bg);border:1px solid var(--bd);border-radius:8px;padding:10px;font-size:12px}
+#arch{display:none;max-width:900px;margin:14px auto;padding:0 18px}#arch li{margin:4px 0}
+</style>
+</head>
+<body>
+<header>
+  <h1>WECool – Adaptive MPC Cooling<small>Data centre cooling: water · energy · carbon</small></h1>
+  <div><span class="pill" id="src">Source: simulator</span> <span class="pill" id="clock">D1 00:00</span></div>
+  <div class="tabs"><button id="t1" class="on">Dashboard</button><button id="t2">Architecture &amp; API</button></div>
+</header>
+
+<main id="dash">
+  <aside class="card">
+    <h2>Controls</h2>
+    <div class="row"><button id="run" class="on">▶ Start</button><button id="reset">Reset</button></div>
+    <label>Max inlet temperature <b id="vT">27.0 °C</b></label><input id="Tmax" type="range" min="24" max="32" step=".5" value="27">
+    <label>Energy weight <b id="vE">0.40</b></label><input id="wE" type="range" min="0" max="1" step=".05" value=".4">
+    <label>Water weight <b id="vW">0.30</b></label><input id="wW" type="range" min="0" max="1" step=".05" value=".3">
+    <label>Carbon weight <b id="vC">0.30</b></label><input id="wC" type="range" min="0" max="1" step=".05" value=".3">
+    <label>Prediction horizon <b id="vH">12 min</b></label><input id="H" type="range" min="4" max="20" step="1" value="12">
+    <label>Simulation speed</label>
+    <select id="speed"><option value="1">Slow</option><option value="4" selected>Normal</option><option value="15">Fast</option></select>
+    <h2 style="margin-top:16px">Disturbances</h2>
+    <div class="row"><button id="spike">Load spike</button><button id="heat">Heatwave</button><button id="fault">Cooling fault</button><button id="clear">Clear</button></div>
+    <h2 style="margin-top:16px">Data source</h2>
+    <label style="margin-top:0"><input type="checkbox" id="api"> Use backend API</label>
+    <input type="text" id="url" value="http://localhost:8000">
+  </aside>
+  <section>
+    <div class="kpis">
+      <div class="kpi"><span>Inlet temp (MPC)</span><b id="kT">–</b><i id="kTb">baseline –</i></div>
+      <div class="kpi"><span>Energy saved</span><b id="kE">–</b><i id="kEv">–</i></div>
+      <div class="kpi"><span>Water saved</span><b id="kW">–</b><i id="kWv">–</i></div>
+      <div class="kpi"><span>Carbon saved</span><b id="kC">–</b><i id="kCv">–</i></div>
+      <div class="kpi"><span>Limit violations</span><b id="kV">–</b><i id="kVb">baseline –</i></div>
+      <div class="kpi"><span>MPC solve time</span><b id="kS">–</b><i>per step</i></div>
+    </div>
+    <div class="charts">
+      <div class="card"><h2>Rack inlet temperature</h2><div class="ch"><canvas id="c1"></canvas></div></div>
+      <div class="card"><h2>IT load vs cooling power</h2><div class="ch"><canvas id="c2"></canvas></div></div>
+      <div class="card"><h2>Online model adaptation (RLS)</h2><div class="ch"><canvas id="c3"></canvas></div></div>
+    </div>
+  </section>
+</main>
+
+<section id="arch">
+  <div class="card">
+    <h2>Architecture</h2>
+    <ol>
+      <li><b>Frontend (this page):</b> renders telemetry, sends configuration, never runs the real controller in production.</li>
+      <li><b>API (teammate):</b> REST for config/history, polling or WebSocket for live telemetry.</li>
+      <li><b>MPC service:</b> linear adaptive MPC (MATLAB/Simulink or Python) with RLS parameter estimation.</li>
+      <li><b>Database:</b> time-series store for telemetry, KPIs and run configs.</li>
+    </ol>
+    <p>The simulator inside this page mirrors steps 3–4 so the UI and the paper figures can be developed in parallel. Backend API mode works when this file is opened locally or hosted next to the API (enable CORS), not from a sandboxed preview.</p>
+    <h2>Endpoints the frontend expects</h2>
+    <pre>GET  /api/v1/telemetry   -> one record per poll (1 s)
+POST /api/v1/config      &lt;- {"Tmax":27,"wE":0.4,"wW":0.3,"wC":0.3,"H":12}
+
+record = {
+  "t": 123,                         // minute index
+  "Tamb": 31.2, "Q": 590, "CI": 412, // ambient °C, IT load kW, grid gCO2/kWh
+  "mpc":  {"T": 26.4, "u": 540, "P": 160},  // inlet °C, cooling kW(th), electric kW
+  "base": {"T": 22.1, "u": 640, "P": 190},
+  "est": 3.9, "tru": 4.0,           // estimated vs true cooling gain (m°C/kW), tru optional
+  "ms": 3.2                         // solver time
+}</pre>
+    <h2>Model and objective</h2>
+    <pre>T[k+1] = a·T[k] + bq·Q[k] − bu·u[k] + d·Tamb[k] + c      (bu re-estimated online, RLS λ=0.985)
+J = Σ wE·P/100 + wW·water/10 + wC·(P·CI)/50 + ρ·max(0, T − Tmax)²   s.t. 0 ≤ u ≤ 1000 kW</pre>
+    <p>Baseline is a PI-style controller holding a conservative 22 °C setpoint.</p>
+  </div>
+</section>
+
+<script>
+const $=s=>document.querySelector(s),clamp=(x,a,b)=>Math.min(b,Math.max(a,x)),R=Math.random;
+const UMAX=1000,PL={a:.9,bq:.004,bu:.004,d:.02,c:1.9};
+const cfg={Tmax:27,wE:.4,wW:.3,wC:.3,H:12,speed:4,run:false,api:false,url:'http://localhost:8000'};
+const ev={spike:0,heat:0,fault:false};
+const cop=T=>clamp(5.2-.09*(T-15),2.2,5);
+const eye=(n,v)=>Array.from({length:n},(_,i)=>Array.from({length:n},(_,j)=>i===j?v:0));
+let S,last=null,busy=false;
+
+function init(){
+  S={t:0,U:Array(cfg.H).fill(.6),m:{T:23,u:550},b:{T:23,u:550,Tp:23},th:[20,3,-3,.9,2.4],P:eye(5,10),
+     h:{l:[],Tm:[],Tb:[],Q:[],um:[],ub:[],est:[],tru:[]},M:{m:{E:0,W:0,C:0,V:0},b:{E:0,W:0,C:0,V:0}}};
+  last=null;
+}
+function env(t){
+  const d=6.283*t/1440;ev.spike*=.995;ev.heat*=.9985;
+  return{Q:clamp(560+130*Math.sin(d-1.8)+ev.spike+(R()-.5)*24,200,950),Tamb:27+7*Math.sin(d-2.3)+ev.heat,CI:380+130*Math.sin(d+1.2)};
+}
+const plant=(T,u,e)=>PL.a*T+PL.bq*e.Q-PL.bu*(ev.fault?.65:1)*u+PL.d*e.Tamb+PL.c+(R()-.5)*.12;
+
+function cost(U,T0,th,e){
+  let T=T0,J=0,H=U.length,cp=cop(e.Tamb);
+  for(let k=0;k<H;k++){
+    const u=U[k]*UMAX,Pw=u/cp;
+    T=th[0]*T/25+th[1]*e.Q/1000+th[2]*U[k]+th[3]*e.Tamb/30+th[4];
+    J+=cfg.wE*Pw/100+cfg.wW*(.03*u)/10+cfg.wC*(Pw*e.CI/1000)/50;
+    const lim=cfg.Tmax-.4;if(T>lim)J+=12*(T-lim)**2;if(T<18)J+=4*(18-T)**2;
+    const du=U[k]-(k?U[k-1]:S.m.u/UMAX);J+=20*du*du;
+  }
+  return J;
+}
+function solve(U,T0,th,e){
+  const H=U.length;
+  for(let it=0;it<25;it++){
+    const J0=cost(U,T0,th,e),g=new Array(H);
+    for(let k=0;k<H;k++){const V=U.slice();V[k]=clamp(V[k]+.01,0,1);g[k]=(cost(V,T0,th,e)-J0)/.01;}
+    const m=Math.max(1e-9,...g.map(Math.abs)),s=.1*Math.pow(.88,it);
+    for(let k=0;k<H;k++)U[k]=clamp(U[k]-s*g[k]/m,0,1);
+  }
+  return U;
+}
+function rls(phi,y){
+  const P=S.P,th=S.th,lam=.985,n=5;
+  const Pp=P.map(r=>r.reduce((s,v,j)=>s+v*phi[j],0));
+  const den=lam+phi.reduce((s,v,i)=>s+v*Pp[i],0),K=Pp.map(v=>v/den);
+  const err=y-phi.reduce((s,v,i)=>s+v*th[i],0);
+  for(let i=0;i<n;i++){th[i]+=K[i]*err;for(let j=0;j<n;j++)P[i][j]=(P[i][j]-K[i]*Pp[j])/lam;}
+  th[2]=Math.min(th[2],-.5);th[0]=clamp(th[0],5,24.8);
+  const tr=P.reduce((s,r,i)=>s+r[i],0);if(tr>50)for(let i=0;i<n;i++)for(let j=0;j<n;j++)P[i][j]*=50/tr;
+}
+function stepSim(){
+  const e=env(S.t),t0=performance.now();
+  S.U=solve(S.U,S.m.T,S.th,e);
+  const u=S.U[0]*UMAX,b=S.b,ub=clamp(b.u+28*(b.T-22)+14*(b.T-b.Tp),0,UMAX);
+  const ms=performance.now()-t0,Tm0=S.m.T;
+  S.m.T=plant(S.m.T,u,e);S.m.u=u;
+  b.Tp=b.T;b.T=plant(b.T,ub,e);b.u=ub;
+  rls([Tm0/25,e.Q/1000,u/1000,e.Tamb/30,1],S.m.T);
+  S.U=[...S.U.slice(1),S.U[S.U.length-1]];
+  return{t:S.t++,Tamb:e.Tamb,Q:e.Q,CI:e.CI,mpc:{T:S.m.T,u,P:u/cop(e.Tamb)},base:{T:b.T,u:ub,P:ub/cop(e.Tamb)},est:-S.th[2],tru:4*(ev.fault?.65:1),ms};
+}
+const lab=t=>{const m=t%1440;return'D'+(1+Math.floor(t/1440))+' '+String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0')};
+function ingest(r){
+  const h=S.h,M=S.M;
+  for(const[k,x]of[['m',r.mpc],['b',r.base]]){const m=M[k];m.E+=x.P/60;m.W+=.03*x.u;m.C+=x.P/60*r.CI/1000;if(x.T>cfg.Tmax)m.V++;}
+  h.l.push(lab(r.t));h.Tm.push(r.mpc.T);h.Tb.push(r.base.T);h.Q.push(r.Q);h.um.push(r.mpc.u);h.ub.push(r.base.u);h.est.push(r.est);h.tru.push(r.tru??null);
+  if(h.l.length>300)for(const k in h)h[k].shift();
+  last=r;
+}
+
+/* charts */
+const css=()=>{const c=getComputedStyle(document.documentElement);return{tx:c.getPropertyValue('--mut').trim(),gr:c.getPropertyValue('--bd').trim()}};
+function mk(id,sets,yt,ex){
+  const c=css();
+  return new Chart($(id),{type:'line',data:{labels:[],datasets:sets.map(([l,color,dash])=>({label:l,data:[],borderColor:color,borderWidth:2,pointRadius:0,tension:.25,borderDash:dash||[]}))},
+  options:{animation:false,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},plugins:{legend:{labels:{color:c.tx,boxWidth:12}}},
+  scales:{x:{ticks:{color:c.tx,maxTicksLimit:8},grid:{color:c.gr}},y:{title:{display:true,text:yt,color:c.tx},ticks:{color:c.tx},grid:{color:c.gr},...ex}}}});
+}
+const ch=[
+  mk('#c1',[['MPC','#1c9ab0'],['Baseline PI','#f76707'],['Limit','#e03131',[6,4]]],'°C',{suggestedMin:18,suggestedMax:32}),
+  mk('#c2',[['IT load','#868e96',[4,3]],['MPC cooling','#1c9ab0'],['Baseline cooling','#f76707']],'kW',{suggestedMin:200}),
+  mk('#c3',[['Estimated gain','#9775fa'],['True gain','#868e96',[4,3]]],'m°C per kW',{suggestedMin:0,suggestedMax:6})
+];
+function recolor(){const c=css();ch.forEach(x=>{x.options.plugins.legend.labels.color=c.tx;for(const a of['x','y']){const s=x.options.scales[a];s.ticks.color=c.tx;s.grid.color=c.gr;if(s.title)s.title.color=c.tx;}x.update('none');});}
+matchMedia('(prefers-color-scheme:dark)').addEventListener('change',recolor);
+
+const pct=(b,m)=>b>0?(b-m)/b*100:0;
+function setS(id,v,unit,cls){const el=$(id);el.textContent=v;if(cls!==undefined)el.className=cls;}
+function render(){
+  if(!last)return;const h=S.h,{m,b}=S.M,r=last;
+  $('#clock').textContent=lab(r.t);
+  setS('#kT',r.mpc.T.toFixed(1)+' °C');$('#kTb').textContent='baseline '+r.base.T.toFixed(1)+' °C';
+  const pe=pct(b.E,m.E),pw=pct(b.W,m.W),pc=pct(b.C,m.C);
+  setS('#kE',pe.toFixed(1)+' %','',pe>=0?'good':'bad');$('#kEv').textContent=m.E.toFixed(0)+' vs '+b.E.toFixed(0)+' kWh';
+  setS('#kW',pw.toFixed(1)+' %','',pw>=0?'good':'bad');$('#kWv').textContent=(m.W/1000).toFixed(1)+' vs '+(b.W/1000).toFixed(1)+' kL';
+  setS('#kC',pc.toFixed(1)+' %','',pc>=0?'good':'bad');$('#kCv').textContent=m.C.toFixed(0)+' vs '+b.C.toFixed(0)+' kg CO₂';
+  setS('#kV',m.V+' min','',m.V>b.V?'bad':'');$('#kVb').textContent='baseline '+b.V+' min';
+  $('#kS').textContent=(r.ms??0).toFixed(1)+' ms';
+  const d=[[h.Tm,h.Tb,h.Tm.map(()=>cfg.Tmax)],[h.Q,h.um,h.ub],[h.est,h.tru]];
+  ch.forEach((c,i)=>{c.data.labels=h.l;c.data.datasets.forEach((s,j)=>s.data=d[i][j]);c.update('none');});
+}
+
+/* API adapter: replace/extend to match the teammate's backend */
+async function pushConfig(){if(!cfg.api)return;try{await fetch(cfg.url+'/api/v1/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({Tmax:cfg.Tmax,wE:cfg.wE,wW:cfg.wW,wC:cfg.wC,H:cfg.H})});}catch(e){}}
+async function pollApi(){
+  if(busy)return;busy=true;
+  try{const r=await (await fetch(cfg.url+'/api/v1/telemetry')).json();ingest(r);render();$('#src').textContent='Source: API (connected)';}
+  catch(e){$('#src').textContent='Source: API (unreachable)';}
+  busy=false;
+}
+setInterval(()=>{
+  if(!cfg.run)return;
+  if(cfg.api){pollApi();return;}
+  for(let i=0;i<cfg.speed;i++)ingest(stepSim());
+  render();
+},200);
+
+/* wiring */
+const fmt={Tmax:v=>(+v).toFixed(1)+' °C',wE:v=>(+v).toFixed(2),wW:v=>(+v).toFixed(2),wC:v=>(+v).toFixed(2),H:v=>v+' min'};
+const ids={Tmax:'#vT',wE:'#vE',wW:'#vW',wC:'#vC',H:'#vH'};
+for(const k in fmt)$('#'+k).addEventListener('input',e=>{
+  cfg[k]=+e.target.value;$(ids[k]).textContent=fmt[k](cfg[k]);
+  if(k==='H')S.U=Array(cfg.H).fill(S.U[0]??.6);
+  pushConfig();
+});
+$('#speed').onchange=e=>cfg.speed=+e.target.value;
+$('#run').onclick=e=>{cfg.run=!cfg.run;e.target.textContent=cfg.run?'⏸ Pause':'▶ Start';e.target.classList.toggle('on',!cfg.run);};
+$('#reset').onclick=()=>{init();ev.spike=ev.heat=0;ev.fault=false;$('#fault').classList.remove('on');ch.forEach(c=>{c.data.labels=[];c.data.datasets.forEach(s=>s.data=[]);c.update('none');});};
+$('#spike').onclick=()=>ev.spike=250;
+$('#heat').onclick=()=>ev.heat=8;
+$('#fault').onclick=e=>{ev.fault=!ev.fault;e.target.classList.toggle('on',ev.fault);};
+$('#clear').onclick=()=>{ev.spike=ev.heat=0;ev.fault=false;$('#fault').classList.remove('on');};
+$('#api').onchange=e=>{cfg.api=e.target.checked;$('#src').textContent=cfg.api?'Source: API':'Source: simulator';if(cfg.api)pushConfig();};
+$('#url').oninput=e=>cfg.url=e.target.value.replace(/\/$/,'');
+$('#t1').onclick=()=>{$('#dash').style.display='';$('#arch').style.display='none';$('#t1').className='on';$('#t2').className='';};
+$('#t2').onclick=()=>{$('#dash').style.display='none';$('#arch').style.display='block';$('#t2').className='on';$('#t1').className='';};
+init();
+</script>
+</body>
+</html>
